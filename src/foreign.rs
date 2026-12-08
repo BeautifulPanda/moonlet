@@ -1,3 +1,5 @@
+#![cfg_attr(not(any(feature = "notes", feature = "scenarios")), allow(dead_code))]
+
 #[cfg(feature = "notes")]
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};

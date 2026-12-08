@@ -8,9 +8,11 @@ mod autostart;
 #[cfg(any(feature = "launcher", feature = "settings"))]
 mod clipboard;
 mod config;
-#[cfg(any(feature = "notes", feature = "scenarios"))]
+#[cfg(any(feature = "notes", feature = "scenarios", feature = "games"))]
 mod foreign;
-#[cfg(feature = "launcher")]
+#[cfg(feature = "games")]
+mod games;
+#[cfg(any(feature = "launcher", feature = "games"))]
 mod hotkey;
 mod icon;
 mod lang;
@@ -57,6 +59,22 @@ fn main() {
     if std::env::args().any(|arg| arg == "--settings") {
         settings::run(std::env::args().any(|arg| arg == "--news"));
         return;
+    }
+
+    #[cfg(feature = "games")]
+    {
+        if std::env::args().any(|arg| arg == "--games-helper") {
+            games::helper::run();
+            return;
+        }
+        if std::env::args().any(|arg| arg == "--games-install") {
+            games::install::install();
+            return;
+        }
+        if std::env::args().any(|arg| arg == "--games-uninstall") {
+            games::install::uninstall();
+            return;
+        }
     }
 
     let updated = std::env::args().any(|arg| arg == "--updated");

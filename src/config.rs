@@ -5,7 +5,7 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, w};
 
-#[cfg(feature = "launcher")]
+#[cfg(any(feature = "launcher", feature = "games"))]
 use crate::hotkey::Hotkey;
 use crate::lang::{Language, tr};
 #[cfg(feature = "orbit")]
@@ -36,6 +36,67 @@ pub struct Config {
     pub notes_mode: crate::notes::store::Mode,
     #[cfg(feature = "scenarios")]
     pub scenarios_enabled: bool,
+    #[cfg(feature = "games")]
+    pub games_enabled: bool,
+    #[cfg(feature = "games")]
+    pub games: GamesConfig,
+}
+
+#[cfg(feature = "games")]
+#[derive(Clone, Debug, PartialEq)]
+pub struct GamesConfig {
+    pub panel_key: Hotkey,
+    pub move_key: Hotkey,
+    pub fps: bool,
+    pub ping: bool,
+    pub server: String,
+    pub apps: Vec<String>,
+    pub style: PanelStyle,
+    pub asked: bool,
+}
+
+#[cfg(feature = "games")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelStyle {
+    Colors,
+    Moon,
+    Satellites,
+}
+
+#[cfg(feature = "games")]
+impl PanelStyle {
+    pub const ALL: [(PanelStyle, &'static str); 3] = [
+        (PanelStyle::Colors, "colors"),
+        (PanelStyle::Moon, "moon"),
+        (PanelStyle::Satellites, "satellites"),
+    ];
+
+    pub fn name(self) -> &'static str {
+        Self::ALL
+            .iter()
+            .find(|(s, _)| *s == self)
+            .map_or("colors", |(_, n)| n)
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.iter().find(|(_, n)| *n == name).map(|(s, _)| *s)
+    }
+}
+
+#[cfg(feature = "games")]
+impl Default for GamesConfig {
+    fn default() -> Self {
+        Self {
+            panel_key: Hotkey::GAMES_PANEL,
+            move_key: Hotkey::GAMES_MOVE,
+            fps: true,
+            ping: true,
+            server: String::new(),
+            apps: Vec::new(),
+            style: PanelStyle::Colors,
+            asked: false,
+        }
+    }
 }
 
 #[cfg(feature = "launcher")]
@@ -81,6 +142,10 @@ impl Default for Config {
             notes_mode: crate::notes::store::Mode::Top,
             #[cfg(feature = "scenarios")]
             scenarios_enabled: true,
+            #[cfg(feature = "games")]
+            games_enabled: false,
+            #[cfg(feature = "games")]
+            games: GamesConfig::default(),
         }
     }
 }
@@ -316,6 +381,19 @@ impl Config {
         }
         #[cfg(feature = "scenarios")]
         read.bool("modules", "scenarios", &mut config.scenarios_enabled)?;
+        #[cfg(feature = "games")]
+        {
+            read.bool("modules", "games", &mut config.games_enabled)?;
+            let g = &mut config.games;
+            read.hotkey("games", "panel_key", &mut g.panel_key)?;
+            read.hotkey("games", "move_key", &mut g.move_key)?;
+            read.bool("games", "fps", &mut g.fps)?;
+            read.bool("games", "ping", &mut g.ping)?;
+            read.string("games", "server", &mut g.server)?;
+            read.strings("games", "apps", &mut g.apps)?;
+            read.panel_style("games", "style", &mut g.style)?;
+            read.bool("games", "asked", &mut g.asked)?;
+        }
         Ok(config)
     }
 
@@ -374,6 +452,14 @@ impl Config {
                     "Scenarios: \"remember work\" and \"work\" in the command line.",
                 );
                 text += &format!("scenarios = {}\n", self.scenarios_enabled);
+            }
+            #[cfg(feature = "games")]
+            {
+                text += &comment(
+                    "Игры: панель с FPS и пингом в игре. Нагружает сильнее остального (FPS считает помощник с правами администратора).",
+                    "Games: an FPS and ping panel in games. Costs more than the rest (FPS is counted by a helper with administrator rights).",
+                );
+                text += &format!("games = {}\n", self.games_enabled);
             }
             text += "\n";
             text += "[orbit]\n";
@@ -450,6 +536,14 @@ impl Config {
                 "The notes themselves live in the notes folder next to this file.",
             );
             text += &format!("mode = \"{}\"\n", self.notes_mode.name());
+        }
+        #[cfg(feature = "games")]
+        {
+            #[cfg(not(feature = "orbit"))]
+            {
+                text += &format!("\n[modules]\ngames = {}\n", self.games_enabled);
+            }
+            text += &games_toml(&self.games);
         }
         #[cfg(feature = "update")]
         {
@@ -536,6 +630,42 @@ pub fn tiles_value(tiles: &[Tile]) -> String {
     format!("[{}]", items.join(", "))
 }
 
+#[cfg(feature = "games")]
+fn games_toml(g: &GamesConfig) -> String {
+    let mut text = String::from("\n[games]\n");
+    text += &comment(
+        "Клавиши в игре: спрятать/показать панель и перенести её мышью.",
+        "Keys in a game: hide/show the panel and move it with the mouse.",
+    );
+    text += &format!("panel_key = \"{}\"\n", g.panel_key.name());
+    text += &format!("move_key = \"{}\"\n", g.move_key.name());
+    text += &comment(
+        "Вид панели: \"colors\" — числа цветом состояния, \"moon\" — точка луны, \"satellites\" — мини-спутники.",
+        "Panel look: \"colors\" colors the numbers by state, \"moon\" adds a moon dot, \"satellites\" adds mini satellites.",
+    );
+    text += &format!("style = \"{}\"\n", g.style.name());
+    text += &comment("Что показывает панель.", "What the panel shows.");
+    text += &format!("fps = {}\n", g.fps);
+    text += &format!("ping = {}\n", g.ping);
+    text += &comment(
+        "Сервер для пинга, если сервер игры не отвечает на пинг (пусто — примерный пинг по пути к нему).",
+        "Server to ping when the game server does not answer pings (empty: an estimate along the route to it).",
+    );
+    text += &format!("server = {}\n", quoted(&g.server));
+    text += &comment(
+        "Свои игры: пути к exe. Игры из списка Windows (Game Bar) узнаются сами.",
+        "Your own games: paths to exe files. Games from the Windows list (Game Bar) are found by themselves.",
+    );
+    let items: Vec<String> = g.apps.iter().map(|a| quoted(a)).collect();
+    text += &format!("apps = [{}]\n", items.join(", "));
+    text += &comment(
+        "Служебное: Moonlet уже спрашивал, включить ли модуль.",
+        "Internal: Moonlet has already asked whether to turn the module on.",
+    );
+    text += &format!("asked = {}\n", g.asked);
+    text
+}
+
 #[cfg(feature = "launcher")]
 fn launcher_toml(l: &LauncherConfig) -> String {
     let mut text = String::from("\n[launcher]\n");
@@ -556,7 +686,7 @@ fn launcher_toml(l: &LauncherConfig) -> String {
     text
 }
 
-#[cfg(feature = "orbit")]
+#[cfg(any(feature = "orbit", feature = "games"))]
 pub fn quoted(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
@@ -671,7 +801,7 @@ impl Reader<'_> {
         Ok(())
     }
 
-    #[cfg(feature = "launcher")]
+    #[cfg(any(feature = "launcher", feature = "games"))]
     fn string(&self, section: &str, key: &str, out: &mut String) -> Result<(), ParseError> {
         if let Some(entry) = self.table.get(section, key) {
             *out = entry
@@ -686,7 +816,51 @@ impl Reader<'_> {
         Ok(())
     }
 
-    #[cfg(feature = "launcher")]
+    #[cfg(feature = "games")]
+    fn panel_style(
+        &self,
+        section: &str,
+        key: &str,
+        out: &mut PanelStyle,
+    ) -> Result<(), ParseError> {
+        if let Some(entry) = self.table.get(section, key) {
+            *out = entry
+                .value
+                .as_str()
+                .and_then(PanelStyle::from_name)
+                .ok_or(ParseError::at(
+                    entry.line,
+                    tr(
+                        "ожидалось \"colors\", \"moon\" или \"satellites\"",
+                        "expected \"colors\", \"moon\" or \"satellites\"",
+                    ),
+                ))?;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "games")]
+    fn strings(&self, section: &str, key: &str, out: &mut Vec<String>) -> Result<(), ParseError> {
+        let Some(entry) = self.table.get(section, key) else {
+            return Ok(());
+        };
+        let error = ParseError::at(
+            entry.line,
+            tr(
+                "ожидался список строк вида [\"C:\\\\Games\\\\game.exe\"]",
+                "expected a list of strings like [\"C:\\\\Games\\\\game.exe\"]",
+            ),
+        );
+        let items = entry.value.as_array().ok_or(error.clone())?;
+        let mut list = Vec::with_capacity(items.len());
+        for item in items {
+            list.push(item.as_str().ok_or(error.clone())?.to_string());
+        }
+        *out = list;
+        Ok(())
+    }
+
+    #[cfg(any(feature = "launcher", feature = "games"))]
     fn hotkey(&self, section: &str, key: &str, out: &mut Hotkey) -> Result<(), ParseError> {
         if let Some(entry) = self.table.get(section, key) {
             *out = entry
@@ -884,6 +1058,20 @@ tiles = []
         assert!(!config.notes_enabled);
         assert_eq!(config.notes_mode, Mode::Desktop);
         assert!(Config::from_toml("[notes]\nmode = \"floating\"\n").is_err());
+    }
+
+    #[cfg(feature = "games")]
+    #[test]
+    fn reads_games_settings() {
+        let text = "[modules]\ngames = true\n[games]\nmove_key = \"Ctrl+Alt+M\"\nping = false\napps = [\"C:\\\\G\\\\g.exe\", \"x.exe\"]\n";
+        let config = Config::from_toml(text).unwrap();
+        assert!(config.games_enabled);
+        assert_eq!(config.games.move_key.name(), "Ctrl+Alt+M");
+        assert_eq!(config.games.panel_key, Hotkey::GAMES_PANEL);
+        assert!(!config.games.ping);
+        assert_eq!(config.games.apps, vec!["C:\\G\\g.exe", "x.exe"]);
+        assert_eq!(Config::from_toml(&config.to_toml()).unwrap(), config);
+        assert!(Config::from_toml("[games]\napps = [1]\n").is_err());
     }
 
     #[cfg(feature = "orbit")]

@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.8.0] - 2026-12-09
+
+- Games module (Cargo feature `games`, `[modules] games`, off by default). In a
+  game, a small panel in a corner shows FPS and ping. A game is an exe from the
+  Windows game list (the one Game Bar keeps) whose window covers the screen, or
+  an exe you add in the settings. The panel is a normal always-on-top window:
+  games in borderless or "fullscreen optimized" mode show it, true exclusive
+  fullscreen does not. Moonlet does not inject anything into games.
+- FPS comes from Windows' own frame events (ETW, DXGI and D3D9 presents),
+  which only an administrator may read. Turning the module on asks once (UAC)
+  to put a helper copy into `C:\Program Files\Moonlet` and a scheduled task
+  that starts it without asking again. The helper runs only while a game is
+  running. The copy lives in Program Files so that no other program can swap
+  the file and get administrator rights through the task.
+- Ping goes to the address the game sends most of its packets to. When that
+  server ignores pings, Moonlet pings the last router on the way to it and
+  shows the value with "≈". You can also set your own server.
+- Ctrl+Alt+G hides or shows the panel, Ctrl+Alt+F dims the screen and lets you
+  drag the panel; the place is kept per game in `games.txt`. Three looks:
+  numbers colored by state (default), a moon dot, or two mini satellites.
+- When a game closes, a temporary satellite shows the summary: play time,
+  average FPS and 1% low.
+- A Games section in the settings: the module, the helper (install or remove),
+  the look, FPS and ping lines, your own ping server, both keys and your own
+  games.
+- With the taskbar at the top of the primary screen, the orbit now sits below
+  it instead of covering it. An auto-hidden top taskbar gets the same offset.
+
 ## [0.7.0] - 2026-11-25
 
 - The exe carries its own crescent icon (16 to 256 px, the same shape as the

@@ -249,7 +249,7 @@ impl Geometry {
         #[cfg(feature = "timers")]
         let half_width =
             half_width.max((layout_radius + timers::ROW_REACH * scale + margin).ceil());
-        let monitor = screen::rect();
+        let monitor = screen::orbit_area();
         let width = 2 * half_width as i32;
         let left = monitor.left + (monitor.right - monitor.left - width) / 2;
         let window = RECT {
@@ -761,7 +761,7 @@ impl Orbit {
         }
     }
 
-    #[cfg(feature = "scenarios")]
+    #[cfg(any(feature = "scenarios", feature = "games"))]
     pub fn message_notice(&mut self, text: String) -> Result<()> {
         self.show_notice(info::Notice {
             kind: None,

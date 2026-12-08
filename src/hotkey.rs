@@ -26,9 +26,21 @@ const NAMED: [(&str, u32); 8] = [
 ];
 
 impl Hotkey {
+    #[cfg_attr(not(feature = "launcher"), allow(dead_code))]
     pub const DEFAULT: Hotkey = Hotkey {
         modifiers: MOD_CONTROL.0 | MOD_ALT.0,
         key: 0x20,
+    };
+
+    #[cfg(feature = "games")]
+    pub const GAMES_PANEL: Hotkey = Hotkey {
+        modifiers: MOD_CONTROL.0 | MOD_ALT.0,
+        key: 0x47,
+    };
+    #[cfg(feature = "games")]
+    pub const GAMES_MOVE: Hotkey = Hotkey {
+        modifiers: MOD_CONTROL.0 | MOD_ALT.0,
+        key: 0x46,
     };
 
     pub fn parse(text: &str) -> Option<Self> {

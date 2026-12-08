@@ -1,4 +1,4 @@
-#[cfg(feature = "orbit")]
+#[cfg(any(feature = "orbit", feature = "games"))]
 mod choose;
 mod field;
 mod page;
@@ -27,7 +27,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR,
     VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
-#[cfg(feature = "launcher")]
+#[cfg(any(feature = "launcher", feature = "games"))]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
     UnregisterHotKey, VK_LWIN, VK_MENU, VK_RWIN,
@@ -54,7 +54,7 @@ use crate::app::SingleInstance;
 use crate::autostart;
 use crate::config::{self, Config};
 use crate::gfx::Gfx;
-#[cfg(feature = "launcher")]
+#[cfg(any(feature = "launcher", feature = "games"))]
 use crate::hotkey::Hotkey;
 use crate::icon;
 use crate::lang::{self, Language, tr};
@@ -65,8 +65,10 @@ use view::{Chrome, Layout, PageState, Part, View};
 
 const CLASS: PCWSTR = w!("MoonletSettings");
 const RELOAD_TIMER: usize = 1;
+#[cfg(feature = "games")]
+const GAMES_TIMER: usize = 9;
 const RELOAD_DELAY_MS: u32 = 200;
-#[cfg(feature = "launcher")]
+#[cfg(any(feature = "launcher", feature = "games"))]
 const HOTKEY_TEST: i32 = 7;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WHEEL_STEP: f32 = 56.0;
@@ -454,12 +456,14 @@ impl Settings {
                 Some(LRESULT(0))
             }
             WM_SYSCHAR if self.recording => Some(LRESULT(0)),
-            #[cfg(any(feature = "notes", feature = "scenarios"))]
+            #[cfg(any(feature = "notes", feature = "scenarios", feature = "games"))]
             WM_ACTIVATE if (wparam.0 & 0xFFFF) as u32 != WA_INACTIVE => {
                 #[cfg(feature = "notes")]
                 self.reload_notes();
                 #[cfg(feature = "scenarios")]
                 self.reload_scenarios();
+                #[cfg(feature = "games")]
+                self.refresh();
                 None
             }
             #[cfg(feature = "scenarios")]
@@ -482,6 +486,17 @@ impl Settings {
                     self.refresh();
                 }
                 None
+            }
+            #[cfg(feature = "games")]
+            WM_TIMER if wparam.0 == GAMES_TIMER => {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), GAMES_TIMER);
+                }
+                if matches!(self.ui.message, Some((Setting::GamesHelper, _, _))) {
+                    self.ui.message = None;
+                }
+                self.refresh();
+                Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == RELOAD_TIMER => {
                 unsafe {
@@ -899,7 +914,7 @@ impl Settings {
                 self.button(setting);
                 return;
             }
-            #[cfg(feature = "launcher")]
+            #[cfg(any(feature = "launcher", feature = "games"))]
             (Control::Hotkey(_), Part::Hotkey) => {
                 self.recording = true;
                 self.ui.message = None;
@@ -1068,6 +1083,46 @@ impl Settings {
                     }
                 }
             }
+            #[cfg(feature = "games")]
+            Setting::GamesHelper => {
+                let installed = crate::games::install::installed();
+                if let Ok(exe) = std::env::current_exe() {
+                    unsafe {
+                        ShellExecuteW(
+                            Some(self.hwnd),
+                            w!("runas"),
+                            &HSTRING::from(exe.as_os_str()),
+                            if installed {
+                                w!("--games-uninstall")
+                            } else {
+                                w!("--games-install")
+                            },
+                            PCWSTR::null(),
+                            SW_SHOWNORMAL,
+                        );
+                    }
+                }
+                self.ui.message = Some((
+                    setting,
+                    tr(
+                        "Подтвердите запрос Windows — строка обновится сама",
+                        "Confirm the Windows prompt, this row updates by itself",
+                    ),
+                    false,
+                ));
+                unsafe {
+                    SetTimer(Some(self.hwnd), GAMES_TIMER, 3000, None);
+                }
+                self.refresh();
+            }
+            #[cfg(feature = "games")]
+            Setting::GamesAddApp => {
+                if let Some(path) = choose::path(self.hwnd, false, true) {
+                    self.change(setting, Change::Text(path));
+                }
+            }
+            #[cfg(feature = "games")]
+            Setting::GamesApp(_) => self.change(setting, Change::Remove),
             #[cfg(feature = "notes")]
             Setting::NotesFolder => {
                 if let Some(dir) = crate::notes::store::dir() {
@@ -1150,7 +1205,7 @@ impl Settings {
     }
 
     fn key(&mut self, vk: u16, system: bool) -> bool {
-        #[cfg(feature = "launcher")]
+        #[cfg(any(feature = "launcher", feature = "games"))]
         if self.recording {
             return self.record(vk);
         }
@@ -1324,8 +1379,12 @@ impl Settings {
         self.scroll_by(if vk == VK_NEXT.0 { page } else { -page });
     }
 
-    #[cfg(feature = "launcher")]
+    #[cfg(any(feature = "launcher", feature = "games"))]
     fn record(&mut self, vk: u16) -> bool {
+        let Some(target) = self.focus_index().and_then(|i| self.rows[i].setting) else {
+            self.recording = false;
+            return true;
+        };
         let modifier_keys = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN];
         if modifier_keys.iter().any(|k| k.0 == vk) || (0xA0..=0xA5).contains(&vk) {
             return true;
@@ -1352,7 +1411,7 @@ impl Settings {
             key: vk as u32,
         };
         let warn = |s: &mut Self, text: &'static str| {
-            s.ui.message = Some((Setting::Hotkey, text, true));
+            s.ui.message = Some((target, text, true));
             s.refresh();
         };
         if modifiers == 0 {
@@ -1373,7 +1432,7 @@ impl Settings {
             return true;
         }
         self.recording = false;
-        if key == self.config.launcher.hotkey {
+        if page::hotkey_of(&self.config, target) == Some(key) {
             self.ui.message = None;
             self.refresh();
             return true;
@@ -1387,7 +1446,7 @@ impl Settings {
             ok
         };
         if free {
-            self.change(Setting::Hotkey, Change::Hotkey(key));
+            self.change(target, Change::Hotkey(key));
         } else {
             warn(
                 self,

@@ -7,7 +7,7 @@
 use crate::config::Config;
 #[cfg(feature = "orbit")]
 use crate::config::{OrbitConfig, SatelliteKind};
-#[cfg(feature = "launcher")]
+#[cfg(any(feature = "launcher", feature = "games"))]
 use crate::hotkey::Hotkey;
 use crate::lang::{Language, tr};
 #[cfg(feature = "orbit")]
@@ -28,6 +28,8 @@ pub enum Section {
     Notes,
     #[cfg(feature = "scenarios")]
     Scenarios,
+    #[cfg(feature = "games")]
+    Games,
     About,
 }
 
@@ -47,6 +49,8 @@ impl Section {
             Section::Notes,
             #[cfg(feature = "scenarios")]
             Section::Scenarios,
+            #[cfg(feature = "games")]
+            Section::Games,
             Section::About,
         ]
     }
@@ -66,6 +70,8 @@ impl Section {
             Section::Notes => tr("Заметки", "Notes"),
             #[cfg(feature = "scenarios")]
             Section::Scenarios => tr("Сценарии", "Scenarios"),
+            #[cfg(feature = "games")]
+            Section::Games => tr("Игры", "Games"),
             Section::About => tr("О программе", "About"),
         }
     }
@@ -85,6 +91,8 @@ impl Section {
             Section::Notes => 0xD9DCE3,
             #[cfg(feature = "scenarios")]
             Section::Scenarios => 0x68D391,
+            #[cfg(feature = "games")]
+            Section::Games => 0xFC8181,
             Section::About => 0x6F7584,
         }
     }
@@ -181,6 +189,26 @@ pub enum Setting {
     ScenariosFolder,
     #[cfg(all(feature = "orbit", feature = "scenarios"))]
     AddScenario,
+    #[cfg(feature = "games")]
+    GamesModule,
+    #[cfg(feature = "games")]
+    GamesHelper,
+    #[cfg(feature = "games")]
+    GamesStyle,
+    #[cfg(feature = "games")]
+    GamesFps,
+    #[cfg(feature = "games")]
+    GamesPing,
+    #[cfg(feature = "games")]
+    GamesServer,
+    #[cfg(feature = "games")]
+    GamesPanelKey,
+    #[cfg(feature = "games")]
+    GamesMoveKey,
+    #[cfg(feature = "games")]
+    GamesApp(usize),
+    #[cfg(feature = "games")]
+    GamesAddApp,
     OpenFile,
     Website,
 }
@@ -369,6 +397,35 @@ pub fn note_infos() -> Vec<NoteInfo> {
 
 const NEWS: [(&str, &[(&str, &str)]); 2] = [
     (
+        "0.8.0",
+        &[
+            (
+                "Модуль «Игры» (по умолчанию выключен): в игре в углу экрана — полоска с FPS и пингом. Игры из списка Windows узнаются сами, свои можно добавить в настройках.",
+                "A Games module (off by default): a small FPS and ping panel in the corner of a game. Games from the Windows list are found by themselves; you can add your own in the settings.",
+            ),
+            (
+                "FPS считает маленький помощник с правами администратора: при включении модуля Windows один раз спросит разрешение. Помощник работает, только пока идёт игра.",
+                "FPS is counted by a small helper with administrator rights: Windows asks once when you turn the module on. The helper runs only while a game is running.",
+            ),
+            (
+                "Пинг — до сервера игры, он находится сам. Если сервер не отвечает на пинг, показывается примерный, «≈».",
+                "Ping goes to the game server, found by itself. If the server ignores pings, an estimate is shown, \"≈\".",
+            ),
+            (
+                "Ctrl+Alt+G — спрятать или показать полоску, Ctrl+Alt+F — перенести её мышью; место запоминается для каждой игры. Три вида полоски на выбор.",
+                "Ctrl+Alt+G hides or shows the panel, Ctrl+Alt+F lets you drag it; the place is remembered for each game. Three looks to pick from.",
+            ),
+            (
+                "После игры вылетает временный спутник с итогом: сколько играли, средний FPS и 1% low.",
+                "After a game a temporary satellite shows the summary: how long you played, average FPS and 1% low.",
+            ),
+            (
+                "Панель задач сверху больше не перекрывается: орбита встаёт под ней, и с автоскрытием тоже.",
+                "A taskbar at the top is no longer covered: the orbit sits below it, auto-hidden too.",
+            ),
+        ],
+    ),
+    (
         "0.7.0",
         &[
             (
@@ -386,23 +443,6 @@ const NEWS: [(&str, &[(&str, &str)]); 2] = [
             (
                 "Раздел «Сценарии» в настройках: запомнить окна, убрать лишнее окно, добавить вкладку, удалить сценарий. Сценарий можно поставить плиткой в хаб.",
                 "A Scenarios section in the settings: save the windows, drop a window, add a tab, delete a scenario. A scenario can also be a hub tile.",
-            ),
-        ],
-    ),
-    (
-        "0.6.1",
-        &[
-            (
-                "Заметки: «заметка купить хлеб» в строке, плитка хаба или «Новая заметка» в меню трея. Ссылки в тексте открываются щелчком, Ctrl+колёсико меняет размер текста.",
-                "Notes: \"note buy milk\" in the command line, a hub tile or \"New note\" in the tray menu. Links in the text open with a click; Ctrl+wheel changes the text size.",
-            ),
-            (
-                "Заметка держится поверх окон, на рабочем столе или как обычное окно — выбор в её меню «⋯». Можно приклеить к окну программы: поставьте заметку на окно — она будет ездить с ним, а у браузера появляться только на своей вкладке.",
-                "A note stays on top, on the desktop or as a normal window, set in its \"⋯\" menu. Put a note over a program's window and stick it there: it moves with the window, and in a browser it shows up only on its own tab.",
-            ),
-            (
-                "Раздел «Заметки» в настройках: режим новой заметки, список всех заметок и папка, где каждая заметка — обычный .txt.",
-                "A Notes section in the settings: the mode for new notes, a list of all notes and the folder where each note is a plain .txt file.",
             ),
         ],
     ),
@@ -471,6 +511,8 @@ pub fn rows(section: Section, config: &Config, ui: &Ui) -> Vec<Row> {
         Section::Notes => notes(&mut rows, config, ui),
         #[cfg(feature = "scenarios")]
         Section::Scenarios => scenarios(&mut rows, config, ui),
+        #[cfg(feature = "games")]
+        Section::Games => games(&mut rows, config, ui),
         Section::About => about(&mut rows),
     }
     rows
@@ -1215,6 +1257,171 @@ fn notes(rows: &mut Vec<Row>, config: &Config, ui: &Ui) {
     ));
 }
 
+#[cfg(feature = "games")]
+fn games(rows: &mut Vec<Row>, config: &Config, ui: &Ui) {
+    let g = &config.games;
+    let off = !config.games_enabled;
+    rows.push(Row::caption(tr("Модуль", "Module")));
+    rows.push(Row::new(
+        Setting::GamesModule,
+        tr("Игры", "Games"),
+        tr(
+            "Панель с FPS и пингом в игре. Нагружает сильнее остального",
+            "An FPS and ping panel in games. Costs more than the rest",
+        ),
+        Control::Toggle(config.games_enabled),
+    ));
+    let installed = crate::games::install::installed();
+    rows.push(
+        Row::new(
+            Setting::GamesHelper,
+            tr("Помощник для FPS", "FPS helper"),
+            if installed {
+                tr(
+                    "Стоит в Program Files, работает только во время игры",
+                    "Installed in Program Files, runs only while you play",
+                )
+            } else {
+                tr(
+                    "Нужны права администратора — один раз",
+                    "Needs administrator rights, once",
+                )
+            },
+            Control::Button(if installed {
+                tr("Удалить", "Remove")
+            } else {
+                tr("Установить", "Install")
+            }),
+        )
+        .dim(off)
+        .message(ui),
+    );
+
+    rows.push(Row::caption(tr("Панель", "Panel")));
+    let style = crate::config::PanelStyle::ALL
+        .iter()
+        .position(|(s, _)| *s == g.style)
+        .unwrap_or(0);
+    rows.push(
+        Row::new(
+            Setting::GamesStyle,
+            tr("Вид", "Look"),
+            "",
+            Control::Choice(
+                vec![
+                    tr("Цвет состояния", "State colors"),
+                    tr("Точка луны", "Moon dot"),
+                    tr("Спутники", "Satellites"),
+                ],
+                Some(style),
+            ),
+        )
+        .dim(off),
+    );
+    rows.push(Row::new(Setting::GamesFps, "FPS", "", Control::Toggle(g.fps)).dim(off));
+    rows.push(
+        Row::new(
+            Setting::GamesPing,
+            tr("Пинг", "Ping"),
+            tr(
+                "Сервер игры находится сам. Молчит — примерный, «≈»",
+                "The game server is found by itself. If it is silent, an estimate, \"≈\"",
+            ),
+            Control::Toggle(g.ping),
+        )
+        .dim(off),
+    );
+    rows.push(
+        Row::new(
+            Setting::GamesServer,
+            tr("Свой сервер для пинга", "Own server to ping"),
+            tr(
+                "IP-адрес — если сервер игры не отвечает",
+                "An IP address, used when the game server does not answer",
+            ),
+            Control::Field(g.server.clone()),
+        )
+        .dim(off || !g.ping),
+    );
+    rows.push(
+        Row::new(
+            Setting::GamesPanelKey,
+            tr("Спрятать / показать", "Hide / show"),
+            "",
+            Control::Hotkey(g.panel_key.name()),
+        )
+        .dim(off)
+        .message(ui),
+    );
+    rows.push(
+        Row::new(
+            Setting::GamesMoveKey,
+            tr("Перенести мышью", "Move with the mouse"),
+            tr(
+                "Место запоминается для каждой игры",
+                "The place is remembered for each game",
+            ),
+            Control::Hotkey(g.move_key.name()),
+        )
+        .dim(off)
+        .message(ui),
+    );
+
+    rows.push(Row::caption(tr("Свои игры", "Own games")));
+    if g.apps.is_empty() {
+        rows.push(Row::info(tr(
+            "Игры из списка Windows (Game Bar) узнаются сами",
+            "Games from the Windows list (Game Bar) are found by themselves",
+        )));
+    }
+    for (index, app) in g.apps.iter().enumerate() {
+        let name = app.rsplit(['\\', '/']).next().unwrap_or(app);
+        rows.push(
+            Row::new(
+                Setting::GamesApp(index),
+                name,
+                app,
+                Control::Button(tr("Убрать", "Remove")),
+            )
+            .dim(off),
+        );
+    }
+    rows.push(
+        Row::new(
+            Setting::GamesAddApp,
+            tr("Добавить игру", "Add a game"),
+            tr(
+                "exe игры, которую Moonlet не узнал сам",
+                "The exe of a game Moonlet did not find",
+            ),
+            Control::Button(tr("Выбрать…", "Choose…")),
+        )
+        .dim(off),
+    );
+}
+
+#[cfg(any(feature = "launcher", feature = "games"))]
+pub fn hotkey_of(config: &Config, setting: Setting) -> Option<Hotkey> {
+    match setting {
+        #[cfg(feature = "launcher")]
+        Setting::Hotkey => Some(config.launcher.hotkey),
+        #[cfg(feature = "games")]
+        Setting::GamesPanelKey => Some(config.games.panel_key),
+        #[cfg(feature = "games")]
+        Setting::GamesMoveKey => Some(config.games.move_key),
+        _ => {
+            let _ = config;
+            None
+        }
+    }
+}
+
+#[cfg(feature = "games")]
+fn games_apps_write(apps: &[String]) -> Write {
+    let items: Vec<String> = apps.iter().map(|a| crate::config::quoted(a)).collect();
+    write("games", "apps", format!("[{}]", items.join(", ")))
+}
+
 #[cfg(feature = "scenarios")]
 fn scenarios(rows: &mut Vec<Row>, config: &Config, ui: &Ui) {
     use crate::scenarios::windows_text;
@@ -1412,7 +1619,7 @@ pub enum Change {
     Pick(usize),
     Value(f32),
     Text(String),
-    #[cfg(feature = "launcher")]
+    #[cfg(any(feature = "launcher", feature = "games"))]
     Hotkey(Hotkey),
     Move(isize),
     Remove,
@@ -1509,6 +1716,69 @@ pub fn apply(config: &mut Config, ui: &mut Ui, setting: Setting, change: Change)
                 return Vec::new();
             };
             add_tile(config, Tile::custom(Kind::Scenario, &name))
+        }
+        #[cfg(feature = "games")]
+        (Setting::GamesModule, Toggle) => {
+            config.games_enabled = !config.games_enabled;
+            vec![write("modules", "games", flag(config.games_enabled))]
+        }
+        #[cfg(feature = "games")]
+        (Setting::GamesStyle, Pick(i)) => {
+            let (style, name) = crate::config::PanelStyle::ALL[i.min(2)];
+            config.games.style = style;
+            vec![write("games", "style", format!("\"{name}\""))]
+        }
+        #[cfg(feature = "games")]
+        (Setting::GamesFps, Toggle) => {
+            config.games.fps = !config.games.fps;
+            vec![write("games", "fps", flag(config.games.fps))]
+        }
+        #[cfg(feature = "games")]
+        (Setting::GamesPing, Toggle) => {
+            config.games.ping = !config.games.ping;
+            vec![write("games", "ping", flag(config.games.ping))]
+        }
+        #[cfg(feature = "games")]
+        (Setting::GamesServer, Text(text)) => {
+            config.games.server = text.trim().to_string();
+            vec![write(
+                "games",
+                "server",
+                crate::config::quoted(&config.games.server),
+            )]
+        }
+        #[cfg(feature = "games")]
+        (Setting::GamesPanelKey, Hotkey(key)) => {
+            config.games.panel_key = key;
+            vec![write("games", "panel_key", format!("\"{}\"", key.name()))]
+        }
+        #[cfg(feature = "games")]
+        (Setting::GamesMoveKey, Hotkey(key)) => {
+            config.games.move_key = key;
+            vec![write("games", "move_key", format!("\"{}\"", key.name()))]
+        }
+        #[cfg(feature = "games")]
+        (Setting::GamesApp(index), Remove) => {
+            if index >= config.games.apps.len() {
+                return Vec::new();
+            }
+            config.games.apps.remove(index);
+            vec![games_apps_write(&config.games.apps)]
+        }
+        #[cfg(feature = "games")]
+        (Setting::GamesAddApp, Text(path)) => {
+            let path = path.trim().to_string();
+            if path.is_empty()
+                || config
+                    .games
+                    .apps
+                    .iter()
+                    .any(|a| a.eq_ignore_ascii_case(&path))
+            {
+                return Vec::new();
+            }
+            config.games.apps.push(path);
+            vec![games_apps_write(&config.games.apps)]
         }
         #[cfg(feature = "notes")]
         (Setting::NotesModule, Toggle) => {
@@ -1805,6 +2075,24 @@ mod tests {
                 Setting::SearchUrl,
                 Change::Text(" https://a.b/?q=\"x\" ".into()),
             ),
+        ]);
+        #[cfg(feature = "games")]
+        steps.extend([
+            (Setting::GamesModule, Change::Toggle),
+            (Setting::GamesPing, Change::Toggle),
+            (Setting::GamesStyle, Change::Pick(2)),
+            (Setting::GamesFps, Change::Toggle),
+            (Setting::GamesServer, Change::Text(" 8.8.8.8 ".into())),
+            (
+                Setting::GamesMoveKey,
+                Change::Hotkey(Hotkey::parse("Ctrl+Alt+M").unwrap()),
+            ),
+            (
+                Setting::GamesAddApp,
+                Change::Text("C:\\Games\\a \"b\".exe".into()),
+            ),
+            (Setting::GamesAddApp, Change::Text("D:\\x.exe".into())),
+            (Setting::GamesApp(0), Change::Remove),
         ]);
         for (setting, change) in steps {
             for w in apply(&mut config, &mut ui, setting, change) {

@@ -22,6 +22,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINDOW_EX_STYLE, WM_APP, WM_COMMAND, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_QUIT, WM_TIMER,
     WNDCLASSW, WS_OVERLAPPED,
 };
+#[cfg(feature = "orbit")]
+use windows::Win32::UI::WindowsAndMessaging::{SPI_SETWORKAREA, WM_SETTINGCHANGE};
 #[cfg(feature = "settings")]
 use windows::core::HSTRING;
 use windows::core::{Error, PCWSTR, Result, w};
@@ -127,6 +129,48 @@ pub const CMD_NOTE_NEW: u32 = 117;
 pub const CMD_NOTES_SHOW: u32 = 118;
 #[cfg(feature = "notes")]
 const CMD_MODULE_NOTES: u32 = 119;
+#[cfg(feature = "games")]
+const CMD_MODULE_GAMES: u32 = 120;
+#[cfg(feature = "games")]
+const WM_GAMES_QUESTION: u32 = WM_APP + 14;
+#[cfg(feature = "games")]
+const GAMES_ASK_MODULE: usize = 1;
+#[cfg(feature = "games")]
+const GAMES_ASK_HELPER: usize = 2;
+#[cfg(feature = "games")]
+const GAMES_ASK_UPDATE: usize = 3;
+
+#[cfg(feature = "games")]
+fn games_question(kind: usize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
+    };
+    let text = if kind == GAMES_ASK_UPDATE {
+        tr(
+            "Moonlet обновился, и помощнику модуля «Игры» (он считает FPS) нужно обновиться тоже. Windows один раз спросит разрешение.\n\nОбновить помощника сейчас? «Нет» — до обновления FPS показываться не будет.",
+            "Moonlet was updated, and the Games module helper (it counts FPS) needs an update too. Windows will ask once.\n\nUpdate the helper now? \"No\" means no FPS until it is updated.",
+        )
+    } else if kind == GAMES_ASK_MODULE {
+        tr(
+            "В Moonlet появился модуль «Игры»: в игре в углу экрана — FPS и пинг, после игры — итог (средний FPS и 1% low).\n\nFPS может считать только программа с правами администратора, поэтому Windows один раз спросит разрешение. Дальше помощник запускается сам и работает, только пока идёт игра.\n\nМодуль нагружает компьютер чуть сильнее остального. Его можно выключить в настройках Moonlet в любой момент.\n\nВключить модуль «Игры»?",
+            "Moonlet now has a Games module: FPS and ping in the corner of a game, and a summary afterwards (average FPS and 1% low).\n\nOnly a program with administrator rights can count FPS, so Windows will ask once. After that the helper starts by itself and runs only while a game is running.\n\nThe module costs a little more than the rest of Moonlet. You can turn it off in the Moonlet settings at any time.\n\nTurn the Games module on?",
+        )
+    } else {
+        tr(
+            "Чтобы показывать FPS, модулю «Игры» нужны права администратора: Windows один раз спросит разрешение. Дальше помощник запускается сам и работает, только пока идёт игра.\n\nМодуль нагружает компьютер чуть сильнее остального. Его можно выключить в настройках Moonlet в любой момент.\n\nПродолжить? «Нет» — модуль выключится.",
+            "To show FPS, the Games module needs administrator rights: Windows will ask once. After that the helper starts by itself and runs only while a game is running.\n\nThe module costs a little more than the rest of Moonlet. You can turn it off in the Moonlet settings at any time.\n\nContinue? \"No\" turns the module off.",
+        )
+    };
+    let answer = unsafe {
+        MessageBoxW(
+            None,
+            &windows::core::HSTRING::from(text),
+            &windows::core::HSTRING::from(tr("Moonlet: модуль «Игры»", "Moonlet: Games module")),
+            MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST,
+        )
+    };
+    answer == IDYES
+}
 #[cfg(feature = "launcher")]
 const HOTKEY_ID: i32 = 1;
 #[cfg(all(feature = "orbit", feature = "dev"))]
@@ -197,6 +241,8 @@ struct App {
     reminders: Vec<Reminder>,
     #[cfg(feature = "timers")]
     alarm: Option<Alarm>,
+    #[cfg(feature = "games")]
+    games_offer_pending: bool,
 }
 
 thread_local! {
@@ -265,6 +311,8 @@ pub fn run(updated: bool) -> Result<()> {
         reminders: Vec::new(),
         #[cfg(feature = "timers")]
         alarm: None,
+        #[cfg(feature = "games")]
+        games_offer_pending: updated,
     };
     #[cfg(feature = "orbit")]
     app.start_orbit();
@@ -272,6 +320,11 @@ pub fn run(updated: bool) -> Result<()> {
     app.sync_notes();
     #[cfg(feature = "scenarios")]
     crate::scenarios::set_enabled(app.config.scenarios_enabled);
+    #[cfg(feature = "games")]
+    {
+        app.sync_games();
+        app.maybe_offer_games();
+    }
     #[cfg(feature = "timers")]
     app.reload_reminders();
     #[cfg(feature = "launcher")]
@@ -298,6 +351,8 @@ pub fn run(updated: bool) -> Result<()> {
 
     #[cfg(feature = "notes")]
     notes::stop();
+    #[cfg(feature = "games")]
+    crate::games::stop();
     drop(APP.with(|cell| cell.borrow_mut().take()));
     unsafe {
         let _ = DestroyWindow(hwnd);
@@ -399,6 +454,13 @@ pub unsafe extern "system" fn window_proc(
 ) -> LRESULT {
     // TrackPopupMenu runs a nested message loop that re-enters window_proc,
     // so the menu is shown while App is not borrowed.
+    #[cfg(feature = "games")]
+    if msg == WM_GAMES_QUESTION {
+        let kind = wparam.0;
+        let yes = games_question(kind);
+        with_app(|app| app.games_answer(kind, yes));
+        return LRESULT(0);
+    }
     if msg == tray::WM_TRAY {
         if let Some(at) = tray::menu_request(wparam, lparam)
             && let Some(items) = with_app(|app| app.menu())
@@ -475,6 +537,15 @@ impl App {
                 self.scenario_outcome();
                 Some(LRESULT(0))
             }
+            #[cfg(feature = "games")]
+            crate::games::WM_GAMES => {
+                if wparam.0 == crate::games::HELPER_OUTDATED {
+                    self.post_games_question(GAMES_ASK_UPDATE);
+                } else {
+                    self.game_summary();
+                }
+                Some(LRESULT(0))
+            }
             #[cfg(feature = "timers")]
             WM_REMINDERS => {
                 self.reload_reminders();
@@ -548,9 +619,17 @@ impl App {
             }
             #[cfg(feature = "orbit")]
             fullscreen::WM_APPBAR => {
+                if fullscreen::bars_moved(wparam) {
+                    self.screen_changed();
+                }
                 if let Some(fullscreen) = fullscreen::parse(wparam, lparam) {
                     self.set_fullscreen(fullscreen);
                 }
+                Some(LRESULT(0))
+            }
+            #[cfg(feature = "orbit")]
+            WM_SETTINGCHANGE if wparam.0 == SPI_SETWORKAREA.0 as usize => {
+                self.screen_changed();
                 Some(LRESULT(0))
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SCREEN_CHANGED => {
@@ -644,6 +723,12 @@ impl App {
                 self.config.notes_enabled,
             ));
         }
+        #[cfg(feature = "games")]
+        items.push(MenuItem::Check(
+            CMD_MODULE_GAMES,
+            tr("Модуль «Игры»", "Games module").into(),
+            self.config.games_enabled,
+        ));
         items.push(MenuItem::Check(
             CMD_AUTOSTART,
             tr("Запускать с Windows", "Start with Windows").into(),
@@ -744,6 +829,16 @@ impl App {
                 self.config.notes_enabled = on;
                 self.save("modules", "notes", yes_no(on));
                 self.sync_notes();
+            }
+            #[cfg(feature = "games")]
+            CMD_MODULE_GAMES => {
+                let on = !self.config.games_enabled;
+                self.config.games_enabled = on;
+                self.save("modules", "games", yes_no(on));
+                self.sync_games();
+                if on {
+                    self.offer_games_helper();
+                }
             }
             #[cfg(feature = "update")]
             CMD_UPDATE_AUTO => self.set_update_mode(UpdateMode::Auto),
@@ -864,6 +959,13 @@ impl App {
         self.sync_notes();
         #[cfg(feature = "scenarios")]
         crate::scenarios::set_enabled(self.config.scenarios_enabled);
+        #[cfg(feature = "games")]
+        if old.games_enabled != self.config.games_enabled || old.games != self.config.games {
+            self.sync_games();
+            if self.config.games_enabled && !old.games_enabled {
+                self.offer_games_helper();
+            }
+        }
         #[cfg(feature = "update")]
         if old.update != self.config.update {
             self.schedule_update_check(FIRST_CHECK_MS);
@@ -1007,6 +1109,10 @@ impl App {
         if !fullscreen {
             self.apply_update();
         }
+        #[cfg(feature = "games")]
+        if !fullscreen {
+            self.maybe_offer_games();
+        }
     }
 
     #[cfg(feature = "orbit")]
@@ -1036,6 +1142,79 @@ impl App {
         notes::start(self.config.notes_mode);
         #[cfg(feature = "orbit")]
         notes::set_fullscreen(self.fullscreen);
+    }
+}
+
+#[cfg(feature = "games")]
+impl App {
+    fn sync_games(&mut self) {
+        if self.config.games_enabled {
+            crate::games::start(&self.config.games);
+        } else {
+            crate::games::stop();
+        }
+    }
+
+    fn game_summary(&mut self) {
+        let Some(text) = crate::games::take_summary() else {
+            return;
+        };
+        #[cfg(feature = "orbit")]
+        if let Some(orbit) = &mut self.orbit
+            && orbit.message_notice(text.clone()).is_ok()
+        {
+            return;
+        }
+        self.tray.inform(tr("Игра", "Game"), &text);
+    }
+
+    fn offer_games_helper(&self) {
+        if self.config.games.fps && !crate::games::install::installed() {
+            self.post_games_question(GAMES_ASK_HELPER);
+        }
+    }
+
+    fn post_games_question(&self, kind: usize) {
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                Some(self.hwnd),
+                WM_GAMES_QUESTION,
+                WPARAM(kind),
+                LPARAM(0),
+            );
+        }
+    }
+
+    fn maybe_offer_games(&mut self) {
+        if !self.games_offer_pending || self.config.games_enabled || self.config.games.asked {
+            return;
+        }
+        #[cfg(feature = "orbit")]
+        if self.fullscreen {
+            return;
+        }
+        self.games_offer_pending = false;
+        self.post_games_question(GAMES_ASK_MODULE);
+    }
+
+    fn games_answer(&mut self, kind: usize, yes: bool) {
+        self.config.games.asked = true;
+        self.save("games", "asked", "true");
+        if yes {
+            if !self.config.games_enabled {
+                self.config.games_enabled = true;
+                self.save("modules", "games", "true");
+                self.sync_games();
+            }
+            let outdated = kind == GAMES_ASK_UPDATE;
+            if self.config.games.fps && (outdated || !crate::games::install::installed()) {
+                crate::games::install::request(Some(self.hwnd));
+            }
+        } else if kind == GAMES_ASK_HELPER && self.config.games_enabled {
+            self.config.games_enabled = false;
+            self.save("modules", "games", "false");
+            self.sync_games();
+        }
     }
 }
 
